@@ -11,192 +11,284 @@ Scope for now:
 - **Assembly only** (`xas99`) — not GPL (`xga99`), TI BASIC (`xbas99`), or Extended BASIC loaders unless explicitly requested.
 - **Demo-sized programs** — clear, self-contained examples rather than large applications.
 - **Cartridge binaries** — each demo includes a cartridge header and builds to `<demo>.bin`.
+- **Direct VDP access** — talk to the VDP through `>8C00` / `>8C02`; do not use E/A utilities or xdt99 `lib/` helpers unless explicitly requested.
+
+### Existing demos
+
+| Demo | Description |
+|------|-------------|
+| `demos/gfx1/` | Graphics I mode; top 4 rows red, remainder blue |
+| `demos/gfx2/` | Graphics I mode; 8×6 red tile block at a configurable position |
+
+Use these as templates for new VDP/Graphics I work.
 
 ## Toolchain
 
 | Tool | Purpose | Location on this machine |
 |------|---------|--------------------------|
 | `xas99.py` | TMS9900 cross-assembler | `/home/benh/Applications/xdt99-3.6.5/xas99.py` |
-| `xdm99.py` | Disk image / TI file manager | `/home/benh/Applications/xdt99-3.6.5/xdm99.py` |
 | `xda99.py` | Disassembler (debugging) | `/home/benh/Applications/xdt99-3.6.5/xda99.py` |
 | Python 3.8+ | xdt99 runtime | `python3` (3.14.5 installed) |
 | MAME | TI-99/4A emulator | `mame` (`ti99_4a` system) |
 
-xdt99 utility routines live in `/home/benh/Applications/xdt99-3.6.5/lib/` (VDP helpers, memory copy, etc.). Cartridge reference examples:
+External reference examples:
 
-- `/home/benh/Applications/xdt99-3.6.5/examples/ascart_hdr.asm` — **cartridge with explicit header** (use this pattern)
-- `/home/benh/Applications/xdt99-3.6.5/examples/ascart.asm` — cartridge without header (xas99 adds one for `-c` only; do not use for our `.bin` workflow)
+- `/home/benh/Applications/xdt99-3.6.5/examples/ascart_hdr.asm` — cartridge header pattern
+- `/home/benh/Applications/xdt99-3.6.5/lib/vwtr.asm` — VDP register write reference
 
 **Docs:** [xdt99 homepage](https://endlos99.github.io/xdt99/) · [manual](https://github.com/endlos99/xdt99/blob/master/doc/MANUAL.md)
 
 ## Repository layout
 
-Organize demos under `demos/<name>/`:
-
 ```
 demos/
-  hello/
-    hello.asm       # source (header + program)
-    hello.bin       # build output (cartridge binary)
-    Makefile        # optional; per-demo build recipe
-    README.md       # what it does, how to run (human-facing)
-lib/
-  cart_header.mac   # optional shared header macro (repo-local)
+  gfx1/
+    gfx1.asm
+    gfx1.bin
+    Makefile
+  gfx2/
+    gfx2.asm
+    gfx2.bin
+    Makefile
+lib/                  # optional shared macros/includes (repo-local)
 ```
 
-Each demo should be buildable from its own directory. Shared assembly macros or includes go in `lib/` at the repo root (distinct from the xdt99 install `lib/`).
+Each demo is self-contained under `demos/<name>/` with its own `Makefile`. Shared assembly can go in repo `lib/` (not the xdt99 install `lib/`).
 
 ## Build commands
 
 ### Primary: assemble cartridge binary
 
-Every demo builds to a `.bin` with `-b`:
+```bash
+cd demos/<name>
+make
+```
+
+Equivalent:
 
 ```bash
-xas99.py -R -b -L hello.lst -o hello.bin hello.asm
+xas99.py -R -b -L <name>.lst -o <name>.bin <name>.asm
 ```
 
-- `-R` — register syntax (`R0`…`R15`).
-- `-b` — raw cartridge binary (no E/A loader metadata).
-- `-L` — listing file (verify header layout and addresses).
-- `-o` — output filename; default is `<source>.bin`.
+- `-R` — register syntax (`R0`…`R15`); branch to labels with `BL @label`.
+- `-b` — raw cartridge binary (deliverable).
+- `-L` — listing file (always review for address and byte values).
 
-The source **must** include an explicit cartridge header at `>6000` (see below). Do not rely on xas99's auto-header (`-c`); that path produces `.rpk` for MAME, not our `.bin` deliverable.
-
-### Optional flags
-
-```bash
-xas99.py -R -b -M -L hello.lst -o hello.bin hello.asm   # minimize output size
-xas99.py -R -b -B -L hello.lst -o hello.bin hello.asm   # joined binary, >2000 aligned
-```
-
-Use a `SAVE` directive when the program has non-contiguous `AORG` segments and you want to control the output range:
-
-```asm
-       save >6000,>7000
-       aorg >6000
-       ; header and code ...
-```
+The source **must** include an explicit cartridge header at `>6000`. Do not rely on xas99's auto-header (`-c`); that produces `.rpk` for MAME only.
 
 ### Quick MAME smoke test (optional)
 
-To test in MAME without a `.bin` loader, xas99 can wrap the same source in an `.rpk`:
-
 ```bash
-xas99.py -R -c -n "HELLO" hello.asm
-mame ti99_4a -cart hello.rpk
+xas99.py -R -c -n "TITLE" <name>.asm
+mame ti99_4a -cart <name>.rpk
 ```
 
-This is for development only. The **deliverable** remains `hello.bin`.
+The deliverable remains `<name>.bin`. Treat `.lst` and `.rpk` as local artifacts (see `.gitignore`).
 
 ## Cartridge header (required)
 
-Every demo source file must begin with a GPL-style menu header at address `>6000`, following the `ascart_hdr.asm` pattern:
+Follow `ascart_hdr.asm` / `demos/gfx1/gfx1.asm`:
 
 ```asm
-       idt 'HELLO'
+       idt 'GFX1'
 
        aorg >6000
-
-       data >aa01          ; cartridge identifier
+       data >aa01
        data 0,0
        data menu
        data 0,0,0,0
-menu   data 0              ; 0 = no further menu entries
-       data main           ; entry point label
-       byte 11             ; title length (must match text below)
-       text 'HELLO WORLD'  ; title shown on the TI menu screen
-
-       ; --- program code below ---
-vdpwd  equ  >8c00
-vdpwa  equ  >8c02
-wrksp  equ  >8300
-       ; ...
+menu   data 0
+       data main
+       byte 10
+       text 'GRAPHICS 1'
+       even
 
 main   limi 0
        lwpi wrksp
        ; ...
-       end  main           ; required: first word at entry may not be executable
+       end  main
 ```
 
-Header rules:
+Rules:
 
-- **`AORG >6000`** — header always starts at `>6000`.
-- **`DATA >AA01`** — standard executable-cartridge marker.
-- **Menu title** — `BYTE` length must match the `TEXT` string exactly. Keep titles short; they appear on the TI title screen.
-- **`END <entry>`** — required when the first word at the entry address is not an executable instruction (always true with this header layout). Use the label passed in the menu `DATA` (e.g. `main`).
-- **Program name** — `IDT` name ≤6 characters; menu `TEXT` can be longer (up to the byte count you declare).
+- **`AORG >6000`** and **`DATA >AA01`** are required.
+- **`BYTE` length** must match the menu `TEXT` exactly.
+- **`END <entry>`** is required — the header is not executable code.
+- **`IDT`** name ≤6 characters.
 
-After the header, place code and data contiguously unless using `SAVE` to control output.
+## Direct VDP access
 
-## Running demos
+Cartridge demos have no E/A cartridge loaded. Use inline routines, not `REF VSBW` / `BLWP`.
 
-### MAME (via `.rpk` dev build)
+### Critical: `MOVB` uses the high byte
 
-```bash
-xas99.py -R -c -n "HELLO" hello.asm
-mame ti99_4a -cart hello.rpk
+On the TMS9900, `MOVB` transfers the **most significant byte** of a register. This applies to **all** VDP writes.
+
+| Intent | Wrong | Correct |
+|--------|-------|---------|
+| Write VDP data byte `>20` | `LI R1,>20` | `LI R1,>2000` |
+| Write color `>66` | `LI R2,>66` | `LI R2,>6600` |
+| Write pattern `>FF` | `LI R1,>FF` | `LI R1,>FF00` |
+| Char code 0 | `LI R3,0` | `LI R3,0` (MSB is 0 — OK) |
+| Char code 32 | `LI R3,32` | `LI R3,>2000` |
+
+Getting this wrong silently writes `>00` and is the most common bug in this project.
+
+### VDP ports
+
+```asm
+vdpwd  equ  >8c00          ; write data
+vdpwa  equ  >8c02          ; address / register latch
+wrksp  equ  >8300          ; workspace pointer
 ```
 
-Select the program number shown on the TI menu screen.
+### Write VDP register (`vwtr`)
 
-### Classic99 / FinalGROM / flash carts
+Pack register number and value as `>0RVV`, then follow xdt99 `lib/vwtr.asm`:
 
-Copy `hello.bin` to the emulator or device per its documentation. Cartridge binaries with a proper `>6000` header appear in the TI menu like commercial carts.
+```asm
+       li   r0,>01c0        ; R1 = C0
+       bl   @vwtr
+
+vwtr   ori  r0,>8000
+       swpb r0
+       movb r0,@vdpwa
+       swpb r0
+       movb r0,@vdpwa
+       rt
+```
+
+### Set VDP write address (`vwa`)
+
+```asm
+       li   r0,name         ; 14-bit VDP address
+       bl   @vwa
+       movb r1,@vdpwd       ; consecutive writes auto-increment
+
+vwa    swpb r0
+       movb r0,@vdpwa       ; low address byte
+       swpb r0
+       ori  r0,>4000        ; set write-mode bits (14–15)
+       movb r0,@vdpwa       ; high address byte
+       rt
+```
+
+`vwa` **corrupts `R0`** (sets write-mode bits). Keep a clean copy in another register (e.g. `R7`) when advancing row addresses. Do not use `@R0LB` / workspace byte tricks after arithmetic on `R0` — use the `SWPB` form above.
+
+## Graphics I mode
+
+Demos so far use this VDP register set:
+
+| Reg | Value | Effect |
+|-----|-------|--------|
+| R0 | `00` | |
+| R1 | `C0` | 16K, display on |
+| R2 | `05` | Name table base `>1400` |
+| R3 | `80` | Color table base `>2000` |
+| R4 | `01` | Pattern table base `>0800` |
+| R5 | `20` | Sprite attribute base `>1000` |
+| R6 | `00` | Sprite pattern base `>0000` |
+| R7 | `01` | Backdrop color |
+
+Table bases derive from register values:
+
+- Name table: `R2 << 10`
+- Color table: `R3 << 6`
+- Pattern table: `R4 << 11`
+
+### Color table indexing (important)
+
+In Graphics I, color is **not** per screen row. Each color-table byte covers one group of **8 character codes**:
+
+```
+color_index = character_code / 8
+```
+
+To show different colors on screen, use **different character codes** and set the matching color-table entries:
+
+- Char 0 (codes 0–7) → color table byte 0
+- Char 32 (codes 32–39) → color table byte 4
+
+See `demos/gfx1/gfx1.asm` for row bands and `demos/gfx2/gfx2.asm` for a positioned rectangle.
+
+### Patterns and name table
+
+- Define solid 8×8 tiles in the pattern table (`>FF00` bytes, 8 per character).
+- Char 0 pattern at `PAT`; char 32 pattern at `PAT + >100`.
+- Name table offset for tile `(x, y)`: `y * 32 + x`.
+- Fill the name table with `>2000` (char 32) first, then stamp red regions with char 0.
+
+### Positioned rectangles (`gfx2` pattern)
+
+```asm
+origx  equ  1
+origy  equ  1
+width  equ  8
+height equ  6
+rowoff equ  origy*32+origx   ; OK in EQU, used with AI
+
+       li   r7,name
+       ai   r7,rowoff        ; start address — do NOT use LI R7,NAME+ROWOFF
+       li   r4,height
+rowlp  mov  r7,r0
+       bl   @vwa
+       li   r6,width
+       li   r3,0             ; char 0
+colp   movb r3,@vdpwd
+       dec  r6
+       jne  colp
+       ai   r7,32            ; next row (R7 is clean; R0 was corrupted by vwa)
+       dec  r4
+       jne  rowlp
+```
+
+### Assembly expression pitfall
+
+`LI R7,NAME+ORIGY*32+ORIGX` can assemble to the **wrong address** (xas99 warns: "non-standard evaluation"). Use separate instructions:
+
+```asm
+       li   r7,name
+       ai   r7,rowoff
+```
+
+Always verify name-table addresses in the `.lst` file.
 
 ## Assembly conventions
 
 ### Syntax
 
-Prefer **xas99 modern syntax** (lowercase labels, relaxed whitespace, local labels, macros, `.ifdef`). Use **strict/classic syntax** only when porting existing source verbatim.
+Prefer **xas99 modern syntax** for new code. Use **strict/classic** only when porting existing source. With `-R`:
 
-Study `ascart_hdr.asm` for the canonical cartridge demo pattern.
-
-### Self-contained cartridge code
-
-Cartridge demos **do not** use Editor/Assembler cartridge utilities (`REF VSBW`, `BLWP @VMBW`, etc.) — there is no E/A cart loaded. Instead:
-
-- Access VDP directly via `>8C00` (VDPWD) and `>8C02` (VDPWA), as in `ascart_hdr.asm`, or
-- `COPY` the `BL`-callable helpers from xdt99 `lib/` (`vsbw.asm`, `vmbw.asm`, `memcpy.asm`, …) and call them with `BL`.
-
-Do not mix `BLWP @VSBW` with `BL @vsbw` calling conventions in the same program.
-
-### Addresses and expressions
-
-- Hex addresses use `>` prefix: `equ >8300`, `li r0,>ff00`.
-- In shell commands, quote `>`-prefixed values: `-a ">6000"`.
-- Standard workspace equates: `>8300` (WS), `>8374` (KMODE), `>8375` (KCODE), `>837C` (GPLST).
-- Cartridge ROM space: header at `>6000`; code follows immediately after the header.
+- Registers: `R0`…`R15`
+- Branches to subroutines: `BL @VWA` (not `BL VWA`)
 
 ### Naming
 
-- `IDT` / directory name: short uppercase, ≤6 characters (`HELLO`, `DEMO1`).
-- Labels: lowercase in new code.
-- One demo per directory; assembly source and output share the demo name (`hello.asm` → `hello.bin`).
+- Directory / `IDT`: short uppercase, ≤6 chars (`GFX1`, `GFX2`).
+- Labels: uppercase in existing demos; stay consistent within a file.
+- One demo per directory; source and binary share the name.
 
 ## Verification checklist
 
-Before finishing a demo, agents should:
-
-1. **Assemble cleanly** — `xas99.py -R -b` exits 0 with no errors.
-2. **Header present** — listing shows `>AA01` at `>6000`, menu pointer, and entry address.
-3. **Binary produced** — `hello.bin` exists and is non-empty.
-4. **Inspect the listing** — entry point, equates, and VDP access look correct.
-5. **Smoke-test** — run via `xas99.py -c` + MAME, or the target emulator, and confirm the demo appears in the menu and runs.
-
-There is no automated test suite yet; assembly + listing review is the primary quality gate.
+1. **Assemble cleanly** — `make` exits 0.
+2. **Listing: header** — `>AA01` at `>6000`, correct menu entry address.
+3. **Listing: VDP bytes** — data/color/pattern writes show intended high bytes (e.g. `>FF`, `>66`, `>20`), not `>00`.
+4. **Listing: name table** — stamp addresses match `name + y*32 + x`.
+5. **Binary exists** — `<name>.bin` is non-empty.
+6. **Smoke-test** — MAME `.rpk` or target emulator; demo appears in menu and looks correct.
 
 ## Agent workflow tips
 
-- **Read before writing** — start from `ascart_hdr.asm`, not `ashello.asm` (disk/E/A workflow).
-- **Keep demos small** — prefer one clear effect (text, color, sound, sprite) per demo.
-- **Minimize scope** — only add files the demo needs; don't refactor unrelated demos.
-- **`.bin` is the deliverable** — every demo must build to `<name>.bin`. Treat `.lst` and `.rpk` as local build artifacts.
-- **Always include the cartridge header** — never submit bare program code without the `>6000` header block.
-- **Consult the manual** for `SAVE`, `XORG`, banking, F18A opcodes, and macros when demos grow beyond hello-world size.
+- **Start from `demos/gfx1/` or `demos/gfx2/`** for VDP/Graphics I demos, not `ashello.asm` (disk/E/A workflow).
+- **Copy `Makefile`** from an existing demo and adjust the target name.
+- **Keep demos small** — one clear visual idea per demo.
+- **Minimize scope** — don't refactor unrelated demos.
+- **Commit `.bin`** with source when delivering a demo.
+- **Consult the manual** for `SAVE`, `XORG`, banking, F18A opcodes, and macros when needed.
 
 ## References
 
 - TMS9900 / TI-99 architecture: [TI Tech Pages](https://www.unige.ch/medecine/nouspikel/ti99/ti99.htm)
+- TMS9918A VDP: [Nouspikel VDP page](https://www.unige.ch/medecine/nouspikel/ti99/tms9918a.htm)
 - xdt99 install: `/home/benh/Applications/xdt99-3.6.5/`
-- Cartridge hello example: `/home/benh/Applications/xdt99-3.6.5/examples/ascart_hdr.asm`
+- In-repo templates: `demos/gfx1/gfx1.asm`, `demos/gfx2/gfx2.asm`
